@@ -18,8 +18,40 @@ const MACROS = [
 const DEFAULT_SETTINGS = {
   apiKey: "",
   model: "claude-opus-5-5",
-  goals: { kcal: 2000, protein: 100, fat: 70, carbs: 230 },
+  goals: {
+    kcal: { value: 2000, type: "max" },
+    protein: { value: 100, type: "min" },
+    fat: { value: 70, type: "max" },
+    carbs: { value: 230, type: "max" },
+  },
 };
+const GOAL_FIELDS = [
+  { key: "kcal", label: "Kalorien", unit: "kcal" },
+  { key: "protein", label: "Eiweiß", unit: "g" },
+  { key: "fat", label: "Fett", unit: "g" },
+  { key: "carbs", label: "Kohlenhydrate", unit: "g" },
+];
+// Ältere Versionen speicherten nur Zahlen: in {value, type} umwandeln.
+function normalizeGoals(raw = {}) {
+  const out = {};
+  for (const f of GOAL_FIELDS) {
+    const d = DEFAULT_SETTINGS.goals[f.key], r = raw[f.key];
+    if (typeof r === "number") out[f.key] = { value: r, type: d.type };
+    else if (r && typeof r === "object") out[f.key] = { value: +r.value || 0, type: r.type === "min" ? "min" : "max" };
+    else out[f.key] = { ...d };
+  }
+  return out;
+}
+// Bewertung eines Werts gegenüber seinem Ziel.
+function goalState(key, v) {
+  const g = settings.goals[key];
+  if (!g || !g.value) return { has: false };
+  const diff = v - g.value;
+  if (g.type === "max") return { has: true, type: "max", goal: g.value, pct: v / g.value, bad: diff > 0, diff,
+    text: diff > 0 ? `${fmt(diff)} über dem Maximum` : `noch ${fmt(-diff)} bis zum Maximum` };
+  return { has: true, type: "min", goal: g.value, pct: v / g.value, bad: false, reached: diff >= 0, diff,
+    text: diff >= 0 ? "Minimum erreicht ✓" : `noch ${fmt(-diff)} bis zum Minimum` };
+}
 
 function loadEntries() {
   try { return JSON.parse(localStorage.getItem(LS_ENTRIES)) || []; } catch { return []; }
@@ -36,8 +68,8 @@ function saveEntries(list) {
 function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem(LS_SETTINGS)) || {};
-    return { ...DEFAULT_SETTINGS, ...s, goals: { ...DEFAULT_SETTINGS.goals, ...(s.goals || {}) } };
-  } catch { return structuredClone(DEFAULT_SETTINGS); }
+    return { ...DEFAULT_SETTINGS, ...s, goals: normalizeGoals(s.goals) };
+  } catch { return { ...DEFAULT_SETTINGS, goals: normalizeGoals() }; }
 }
 function saveSettings(s) { localStorage.setItem(LS_SETTINGS, JSON.stringify(s)); }
 
@@ -90,11 +122,20 @@ function showView(v) {
   $("#prevDay").style.visibility = showDayNav ? "visible" : "hidden";
   $("#nextDay").style.visibility = showDayNav ? "visible" : "hidden";
   $("#dayTitle").textContent = v === "today" ? dayLabel(currentDay) : v === "stats" ? "Auswertung" : "Einstellungen";
+  const picker = $("#dayPicker");
+  picker.hidden = !showDayNav;
+  picker.closest(".day-title").classList.toggle("no-pick", !showDayNav);
+  picker.value = currentDay;
+  picker.max = dayKey(new Date());
   if (v === "today") renderToday();
   if (v === "stats") renderStats();
   if (v === "settings") renderSettings();
 }
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => showView(t.dataset.view)));
+$("#dayPicker").addEventListener("change", (e) => {
+  const v = e.target.value;
+  if (v && v <= dayKey(new Date())) { currentDay = v; showView("today"); }
+});
 $("#prevDay").addEventListener("click", () => { currentDay = addDays(currentDay, -1); showView("today"); });
 $("#nextDay").addEventListener("click", () => {
   if (currentDay < dayKey(new Date())) { currentDay = addDays(currentDay, 1); showView("today"); }
@@ -104,26 +145,29 @@ $("#nextDay").addEventListener("click", () => {
 function renderToday() {
   const dayEntries = entries.filter((e) => e.date === currentDay);
   const t = totalsFor(dayEntries);
-  const g = settings.goals;
-
   $("#kcalEaten").textContent = fmt(t.kcal);
-  const rest = g.kcal - t.kcal;
-  $("#kcalGoalText").textContent = g.kcal
-    ? (rest >= 0 ? `von ${fmt(g.kcal)} · noch ${fmt(rest)} übrig` : `von ${fmt(g.kcal)} · ${fmt(-rest)} drüber`)
-    : "";
+  const ks = goalState("kcal", t.kcal);
+  $("#kcalGoalText").textContent = ks.has ? `${ks.type === "max" ? "max." : "mind."} ${fmt(ks.goal)} · ${ks.text}` : "";
   const bar = $("#kcalBar");
-  bar.style.width = `${Math.min(100, g.kcal ? (t.kcal / g.kcal) * 100 : 0)}%`;
-  bar.classList.toggle("over", g.kcal && t.kcal > g.kcal);
+  bar.style.width = `${ks.has ? Math.min(100, ks.pct * 100) : 0}%`;
+  bar.classList.toggle("over", !!ks.bad);
+  bar.classList.toggle("ok", !!ks.reached);
 
   $("#macroBars").innerHTML = MACROS.map((m) => {
-    const goal = g[m.key] || 0;
-    const pct = goal ? Math.min(100, (t[m.key] / goal) * 100) : 0;
-    return `<div class="macro-row">
+    const st = goalState(m.key, t[m.key]);
+    const pct = st.has ? Math.min(100, st.pct * 100) : 0;
+    const color = st.bad ? "var(--over)" : m.color;
+    const goalTxt = st.has ? ` / ${st.type === "max" ? "max." : "mind."} ${fmt(st.goal)}` : "";
+    const flag = st.bad ? " ⚠️" : st.reached ? " ✓" : "";
+    return `<div class="macro-row" title="${st.has ? esc(st.text) : ""}">
       <span><span class="swatch" style="background:${m.color}"></span>${m.label}</span>
-      <div class="progress"><div class="progress-fill" style="width:${pct}%;background:${m.color}"></div></div>
-      <span class="muted">${fmt(t[m.key])}${goal ? ` / ${fmt(goal)}` : ""} g</span>
+      <div class="progress"><div class="progress-fill" style="width:${pct}%;background:${color}"></div></div>
+      <span class="${st.bad ? "over-text" : "muted"}">${fmt(t[m.key])}${goalTxt} g${flag}</span>
     </div>`;
   }).join("");
+  const warn = GOAL_FIELDS.map((f) => ({ f, st: goalState(f.key, t[f.key]) })).filter((x) => x.st.bad);
+  $("#goalWarn").hidden = !warn.length;
+  $("#goalWarn").textContent = warn.length ? "⚠️ Über dem Maximum: " + warn.map((x) => `${x.f.label} (+${fmt(x.st.diff)} ${x.f.unit})`).join(", ") : "";
 
   $("#mealList").innerHTML = MEALS.map((meal) => {
     const list = dayEntries.filter((e) => e.meal === meal.id);
@@ -264,14 +308,20 @@ async function analyze({ imageDataUrl, note }) {
 // ---------- Dialog: Eintrag erfassen und korrigieren ----------
 let draft = null; // { id?, date, meal, name, items, imageDataUrl?, thumb?, isNew }
 
-function openEntry(existing, { imageDataUrl, thumb } = {}) {
+function openEntry(existing, { imageDataUrl, thumb, manual = false } = {}) {
   if (existing) {
     draft = structuredClone(existing);
     draft.isNew = false;
   } else {
-    draft = { date: currentDay, meal: defaultMeal(), name: "", items: [], imageDataUrl, thumb, isNew: true };
+    const meal = currentDay === dayKey(new Date()) ? defaultMeal() : "mittag";
+    draft = { date: currentDay, meal, name: "", items: [], imageDataUrl, thumb, isNew: true };
+    if (manual) draft.items.push({ name: "", kcal: 0, protein: 0, fat: 0, carbs: 0 });
   }
-  $("#entryTitle").textContent = existing ? existing.name : (imageDataUrl ? "Neues Foto" : "Neuer Eintrag");
+  $("#entryTitle").textContent = existing ? existing.name : (imageDataUrl ? "Neues Foto" : manual ? "Selbst eintragen" : "Essen beschreiben");
+  $("#entryDate").value = draft.date;
+  $("#entryDate").max = dayKey(new Date());
+  $("#entryName").value = draft.name || "";
+  $("#claudeBox").hidden = manual;
   const photo = $("#entryPhoto");
   photo.hidden = !(draft.imageDataUrl || draft.thumb);
   photo.src = draft.imageDataUrl || draft.thumb || "";
@@ -301,7 +351,7 @@ function renderItems() {
   $("#entryDesc").textContent = draft.description || "";
   $("#itemsBody").innerHTML = draft.items.map((it, i) => `
     <tr data-i="${i}">
-      <td><input data-f="name" value="${esc(it.name)}" aria-label="Lebensmittel"></td>
+      <td><input data-f="name" value="${esc(it.name)}" placeholder="z. B. Semmel" aria-label="Lebensmittel"></td>
       <td><input data-f="kcal" type="number" inputmode="decimal" value="${Math.round(it.kcal)}" aria-label="kcal"></td>
       <td><input data-f="protein" type="number" inputmode="decimal" value="${Math.round(it.protein)}" aria-label="Eiweiß"></td>
       <td><input data-f="fat" type="number" inputmode="decimal" value="${Math.round(it.fat)}" aria-label="Fett"></td>
@@ -322,6 +372,14 @@ function renderItemTotal() {
   const t = sumItems(draft.items);
   $("#itemsTotal").innerHTML = `<td>Summe</td><td>${fmt(t.kcal)}</td><td>${fmt(t.protein)}</td><td>${fmt(t.fat)}</td><td>${fmt(t.carbs)}</td><td></td>`;
 }
+$("#manualBtn").addEventListener("click", () => {
+  if (!draft.items.length) draft.items.push({ name: "", kcal: 0, protein: 0, fat: 0, carbs: 0 });
+  renderItems();
+  const first = $("#itemsBody input");
+  if (first) first.focus();
+});
+$("#entryDate").addEventListener("change", (e) => { if (e.target.value) draft.date = e.target.value; });
+$("#entryName").addEventListener("input", (e) => { draft.name = e.target.value; });
 $("#addItemBtn").addEventListener("click", () => {
   draft.items.push({ name: "", kcal: 0, protein: 0, fat: 0, carbs: 0 }); renderItems();
 });
@@ -343,6 +401,7 @@ $("#analyzeBtn").addEventListener("click", async () => {
     const data = await analyze({ imageDataUrl: image, note });
     draft.note = note;
     draft.name = data.name;
+    $("#entryName").value = data.name;
     draft.description = `${data.beschreibung} (Sicherheit: ${data.sicherheit})`;
     draft.items = data.lebensmittel.map((l) => ({
       name: `${l.name} (${Math.round(l.menge_g)} g)`, grams: l.menge_g,
@@ -360,13 +419,16 @@ $("#analyzeBtn").addEventListener("click", async () => {
 });
 
 $("#saveEntryBtn").addEventListener("click", () => {
-  const items = draft.items.filter((it) => it.name.trim() || it.kcal);
-  if (!items.length) return;
+  const items = draft.items.filter((it) => it.name.trim() || it.kcal || it.protein || it.fat || it.carbs);
+  if (!items.length) { alert("Bitte trag mindestens einen Wert ein."); return; }
+  const date = $("#entryDate").value || draft.date;
+  if (date > dayKey(new Date())) { alert("Das Datum liegt in der Zukunft."); return; }
+  items.forEach((it, i) => { if (!it.name.trim()) it.name = ($("#entryName").value.trim() || "Eintrag") + (items.length > 1 ? ` ${i + 1}` : ""); });
   const entry = {
     id: draft.id || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())),
-    date: draft.date,
+    date,
     meal: draft.meal,
-    name: draft.name || items.map((i) => i.name).join(", "),
+    name: $("#entryName").value.trim() || items.map((i) => i.name).join(", "),
     note: draft.note || "",
     description: draft.description || "",
     items,
@@ -378,7 +440,8 @@ $("#saveEntryBtn").addEventListener("click", () => {
   if (!saveEntries(next)) return;
   entries = next;
   $("#entryDialog").close();
-  renderToday();
+  if (date !== currentDay) currentDay = date; // zum nachgetragenen Tag springen
+  showView("today");
 });
 
 $("#deleteBtn").addEventListener("click", () => {
@@ -405,6 +468,7 @@ $("#photoInput").addEventListener("change", async (ev) => {
   }
 });
 $("#textAddBtn").addEventListener("click", () => openEntry(null));
+$("#manualAddBtn").addEventListener("click", () => openEntry(null, { manual: true }));
 
 // ---------- Auswertung ----------
 let statsRange = 7;
@@ -432,7 +496,9 @@ function renderStats() {
 
   // Balkendiagramm: kcal pro Tag mit Ziel-Linie
   const W = 340, H = 180, padL = 34, padB = 22, padT = 8;
-  const goal = settings.goals.kcal || 0;
+  const kg = settings.goals.kcal;
+  const goal = kg.value || 0;
+  const isOver = (v) => goal && (kg.type === "max" ? v > goal : false);
   const maxV = Math.max(goal, ...perDay.map((d) => d.kcal), 100) * 1.1;
   const step = (W - padL) / days.length;
   const bw = Math.max(3, Math.min(28, step - 2));
@@ -448,7 +514,7 @@ function renderStats() {
     if (d.kcal > 0) {
       const h = y(0) - y(d.kcal);
       const r = Math.min(4, bw / 2, h);
-      const color = goal && d.kcal > goal ? "var(--over)" : "var(--accent)";
+      const color = isOver(d.kcal) ? "var(--over)" : "var(--accent)";
       svg += `<path d="M${x},${y(0)} V${y(d.kcal) + r} Q${x},${y(d.kcal)} ${x + r},${y(d.kcal)} H${x + bw - r} Q${x + bw},${y(d.kcal)} ${x + bw},${y(d.kcal) + r} V${y(0)} Z" fill="${color}" />`;
     }
     svg += `<rect class="hit" data-i="${i}" x="${padL + i * step}" y="${padT}" width="${step}" height="${H - padT - padB}" fill="transparent" />`;
@@ -462,7 +528,7 @@ function renderStats() {
   });
   if (goal) {
     svg += `<line x1="${padL}" x2="${W}" y1="${y(goal)}" y2="${y(goal)}" stroke="var(--text-secondary)" stroke-dasharray="4 3" />`;
-    svg += `<text x="${padL + 2}" y="${y(goal) - 4}" text-anchor="start" style="paint-order:stroke;stroke:var(--surface-1);stroke-width:3px">Ziel ${fmt(goal)}</text>`;
+    svg += `<text x="${padL + 2}" y="${y(goal) - 4}" text-anchor="start" style="paint-order:stroke;stroke:var(--surface-1);stroke-width:3px">${kg.type === "max" ? "Max." : "Min."} ${fmt(goal)}</text>`;
   }
   svg += `<line x1="${padL}" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--text-secondary)" />`;
   svg += `</svg>`;
@@ -478,7 +544,7 @@ function renderStats() {
   });
   const avg = logged.length ? logged.reduce((a, d) => a + d.kcal, 0) / logged.length : 0;
   $("#kcalChartNote").textContent = logged.length
-    ? `Durchschnitt ${fmt(avg)} kcal an ${logged.length} Tag${logged.length === 1 ? "" : "en"} mit Einträgen. Rot = über dem Ziel.`
+    ? `Durchschnitt ${fmt(avg)} kcal an ${logged.length} Tag${logged.length === 1 ? "" : "en"} mit Einträgen.${goal && kg.type === "max" ? " Rot = über dem Maximum." : ""}`
     : "Noch keine Einträge in diesem Zeitraum.";
 
   // Nährstoffaufteilung (Anteil an den Kalorien) als gestapelter Balken
@@ -516,6 +582,17 @@ function renderStats() {
     <tbody>${rows.map((r) => `<tr><td>${r.meal.label}</td><td>${fmt(r.kcal)}</td><td>${fmt(r.protein)}</td><td>${fmt(r.fat)}</td><td>${fmt(r.carbs)}</td><td>${r.daysWith}</td></tr>`).join("")}</tbody>
   </table><p class="muted small">Durchschnitt an den Tagen, an denen die Mahlzeit eingetragen wurde. E, F, KH in Gramm.</p>`
     : `<p class="muted small">Noch keine Daten.</p>`;
+
+  // Wie oft wurden die Ziele eingehalten?
+  const goalRows = GOAL_FIELDS.filter((f) => settings.goals[f.key].value).map((f) => {
+    const g = settings.goals[f.key];
+    const ok = logged.filter((d) => (g.type === "max" ? d[f.key] <= g.value : d[f.key] >= g.value)).length;
+    return `<tr><td>${f.label}</td><td>${g.type === "max" ? "max." : "mind."} ${fmt(g.value)} ${f.unit}</td><td>${ok} von ${logged.length}</td></tr>`;
+  });
+  $("#goalTable").innerHTML = !logged.length ? `<p class="muted small">Noch keine Daten.</p>`
+    : goalRows.length ? `<table class="stat-table"><thead><tr><th>Wert</th><th>Ziel</th><th>Tage eingehalten</th></tr></thead><tbody>${goalRows.join("")}</tbody></table>
+      <p class="muted small">Gezählt werden nur Tage mit Einträgen.</p>`
+    : `<p class="muted small">Du hast noch keine Ziele festgelegt (Einstellungen).</p>`;
 }
 function niceTicks(max) {
   const raw = max / 4, mag = 10 ** Math.floor(Math.log10(raw));
@@ -529,20 +606,29 @@ function niceTicks(max) {
 function renderSettings() {
   $("#apiKey").value = settings.apiKey;
   $("#model").value = settings.model;
-  $("#goalKcal").value = settings.goals.kcal;
-  $("#goalProtein").value = settings.goals.protein;
-  $("#goalFat").value = settings.goals.fat;
-  $("#goalCarbs").value = settings.goals.carbs;
+  $("#goalRows").innerHTML = GOAL_FIELDS.map((f) => {
+    const g = settings.goals[f.key];
+    return `<div class="goal-row">
+      <span>${f.label} (${f.unit})</span>
+      <select data-goal-type="${f.key}" aria-label="Art des Ziels für ${f.label}">
+        <option value="max"${g.type === "max" ? " selected" : ""}>Maximal</option>
+        <option value="min"${g.type === "min" ? " selected" : ""}>Mindestens</option>
+      </select>
+      <input data-goal-value="${f.key}" type="number" inputmode="numeric" min="0" value="${g.value || ""}" placeholder="kein Ziel" aria-label="Zielwert für ${f.label}">
+    </div>`;
+  }).join("");
 }
 $("#saveSettings").addEventListener("click", () => {
   settings.apiKey = $("#apiKey").value.trim();
   settings.model = $("#model").value;
-  settings.goals = {
-    kcal: +$("#goalKcal").value || 0,
-    protein: +$("#goalProtein").value || 0,
-    fat: +$("#goalFat").value || 0,
-    carbs: +$("#goalCarbs").value || 0,
-  };
+  const goals = {};
+  for (const f of GOAL_FIELDS) {
+    goals[f.key] = {
+      value: Math.max(0, +document.querySelector(`[data-goal-value="${f.key}"]`).value || 0),
+      type: document.querySelector(`[data-goal-type="${f.key}"]`).value,
+    };
+  }
+  settings.goals = goals;
   saveSettings(settings);
   showView("today");
 });

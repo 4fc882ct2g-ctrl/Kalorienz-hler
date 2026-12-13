@@ -15,7 +15,7 @@
 <body>
   <header class="topbar">
     <button id="prevDay" class="icon-btn" aria-label="Vorheriger Tag">‹</button>
-    <h1 id="dayTitle">Heute</h1>
+    <label class="day-title"><h1 id="dayTitle">Heute</h1><input id="dayPicker" type="date" aria-label="Tag wählen"></label>
     <button id="nextDay" class="icon-btn" aria-label="Nächster Tag">›</button>
   </header>
 
@@ -30,6 +30,7 @@
         </div>
         <div class="progress"><div id="kcalBar" class="progress-fill"></div></div>
         <div id="macroBars" class="macro-bars"></div>
+        <p id="goalWarn" class="over-text small" hidden></p>
       </div>
 
       <div id="mealList"></div>
@@ -39,7 +40,8 @@
           📷 Essen fotografieren
           <input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
         </label>
-        <button id="textAddBtn" class="btn">✏️ Ohne Foto eintragen</button>
+        <button id="textAddBtn" class="btn">💬 Beschreiben</button>
+        <button id="manualAddBtn" class="btn">✏️ Selbst eintragen</button>
       </div>
     </section>
 
@@ -57,6 +59,10 @@
       <div class="card">
         <h2>Aufteilung der Nährstoffe</h2>
         <div id="macroChart" class="chart"></div>
+      </div>
+      <div class="card">
+        <h2>Ziele eingehalten</h2>
+        <div id="goalTable"></div>
       </div>
       <div class="card">
         <h2>Durchschnitt pro Mahlzeit</h2>
@@ -80,12 +86,8 @@
       </div>
       <div class="card">
         <h2>Tagesziele</h2>
-        <div class="grid2">
-          <label class="field">Kalorien (kcal)<input id="goalKcal" type="number" inputmode="numeric"></label>
-          <label class="field">Eiweiß (g)<input id="goalProtein" type="number" inputmode="numeric"></label>
-          <label class="field">Fett (g)<input id="goalFat" type="number" inputmode="numeric"></label>
-          <label class="field">Kohlenhydrate (g)<input id="goalCarbs" type="number" inputmode="numeric"></label>
-        </div>
+        <p class="muted small">Leg für jeden Wert fest, ob er ein Maximum ist (nicht drüber) oder ein Minimum (mindestens erreichen). Leer lassen heißt: kein Ziel.</p>
+        <div id="goalRows"></div>
       </div>
       <button id="saveSettings" class="btn primary">Speichern</button>
       <div class="card">
@@ -116,11 +118,20 @@
         <button type="button" class="seg-btn" data-meal="abend">Abend</button>
         <button type="button" class="seg-btn" data-meal="snack">Snack</button>
       </div>
-      <label class="field">Hinweis für die Schätzung (optional)
-        <input id="entryNote" placeholder="z. B. große Portion, mit Olivenöl gebraten">
-      </label>
-      <button type="button" id="analyzeBtn" class="btn primary">🔍 Werte schätzen</button>
-      <div id="analyzeStatus" class="muted small"></div>
+      <div class="grid2">
+        <label class="field">Datum<input id="entryDate" type="date"></label>
+        <label class="field">Name<input id="entryName" placeholder="z. B. Müsli"></label>
+      </div>
+      <div id="claudeBox">
+        <label class="field">Hinweis für die Schätzung (optional)
+          <input id="entryNote" placeholder="z. B. große Portion, mit Olivenöl gebraten">
+        </label>
+        <div class="add-row">
+          <button type="button" id="analyzeBtn" class="btn primary">🔍 Werte schätzen</button>
+          <button type="button" id="manualBtn" class="btn">✏️ Selbst eingeben</button>
+        </div>
+        <div id="analyzeStatus" class="muted small"></div>
+      </div>
 
       <div id="itemsBox" hidden>
         <p id="entryDesc" class="small"></p>
