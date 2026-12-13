@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#257de0">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Kalorien">
+  <title>Kalorienzähler</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <button id="prevDay" class="icon-btn" aria-label="Vorheriger Tag">‹</button>
+    <h1 id="dayTitle">Heute</h1>
+    <button id="nextDay" class="icon-btn" aria-label="Nächster Tag">›</button>
+  </header>
+
+  <main>
+    <!-- Tagesansicht -->
+    <section id="view-today" class="view active">
+      <div class="card summary">
+        <div class="kcal-hero">
+          <span id="kcalEaten" class="hero-num">0</span>
+          <span class="hero-unit">kcal</span>
+          <span id="kcalGoalText" class="muted"></span>
+        </div>
+        <div class="progress"><div id="kcalBar" class="progress-fill"></div></div>
+        <div id="macroBars" class="macro-bars"></div>
+      </div>
+
+      <div id="mealList"></div>
+
+      <div class="add-row">
+        <label class="btn primary big">
+          📷 Essen fotografieren
+          <input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
+        </label>
+        <button id="textAddBtn" class="btn">✏️ Ohne Foto eintragen</button>
+      </div>
+    </section>
+
+    <!-- Auswertung -->
+    <section id="view-stats" class="view">
+      <div class="seg" role="tablist">
+        <button class="seg-btn active" data-range="7">7 Tage</button>
+        <button class="seg-btn" data-range="30">30 Tage</button>
+      </div>
+      <div class="card">
+        <h2>Kalorien pro Tag</h2>
+        <div id="kcalChart" class="chart"></div>
+        <p id="kcalChartNote" class="muted small"></p>
+      </div>
+      <div class="card">
+        <h2>Aufteilung der Nährstoffe</h2>
+        <div id="macroChart" class="chart"></div>
+      </div>
+      <div class="card">
+        <h2>Durchschnitt pro Mahlzeit</h2>
+        <div id="mealTable"></div>
+      </div>
+    </section>
+
+    <!-- Einstellungen -->
+    <section id="view-settings" class="view">
+      <div class="card">
+        <h2>Claude-API-Schlüssel</h2>
+        <p class="muted small">Den Schlüssel bekommst du in der Anthropic Console unter „API Keys“. Er wird nur auf diesem Handy gespeichert.</p>
+        <input id="apiKey" type="password" placeholder="sk-ant-…" autocomplete="off">
+        <label class="field">Modell
+          <select id="model">
+            <option value="claude-opus-5-5">Claude Opus 5.5 (am genauesten, ca. 2 Cent pro Foto)</option>
+            <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (sehr gut, ca. 1 Cent pro Foto)</option>
+            <option value="claude-haiku-5-5">Claude Haiku 5.5 (am günstigsten, ungenauer)</option>
+          </select>
+        </label>
+      </div>
+      <div class="card">
+        <h2>Tagesziele</h2>
+        <div class="grid2">
+          <label class="field">Kalorien (kcal)<input id="goalKcal" type="number" inputmode="numeric"></label>
+          <label class="field">Eiweiß (g)<input id="goalProtein" type="number" inputmode="numeric"></label>
+          <label class="field">Fett (g)<input id="goalFat" type="number" inputmode="numeric"></label>
+          <label class="field">Kohlenhydrate (g)<input id="goalCarbs" type="number" inputmode="numeric"></label>
+        </div>
+      </div>
+      <button id="saveSettings" class="btn primary">Speichern</button>
+      <div class="card">
+        <h2>Datensicherung</h2>
+        <p class="muted small">Deine Einträge liegen nur auf diesem Handy. Mach ab und zu eine Sicherung.</p>
+        <div class="add-row">
+          <button id="exportBtn" class="btn">Sicherung herunterladen</button>
+          <label class="btn">Sicherung laden<input id="importInput" type="file" accept="application/json" hidden></label>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab active" data-view="today">🍽️<span>Tag</span></button>
+    <button class="tab" data-view="stats">📊<span>Auswertung</span></button>
+    <button class="tab" data-view="settings">⚙️<span>Einstellungen</span></button>
+  </nav>
+
+  <!-- Dialog: Mahlzeit erfassen / bearbeiten -->
+  <dialog id="entryDialog">
+    <form method="dialog" id="entryForm">
+      <h2 id="entryTitle">Mahlzeit</h2>
+      <img id="entryPhoto" alt="" hidden>
+      <div class="seg" id="mealPicker">
+        <button type="button" class="seg-btn" data-meal="fruehstueck">Frühstück</button>
+        <button type="button" class="seg-btn" data-meal="mittag">Mittag</button>
+        <button type="button" class="seg-btn" data-meal="abend">Abend</button>
+        <button type="button" class="seg-btn" data-meal="snack">Snack</button>
+      </div>
+      <label class="field">Hinweis für die Schätzung (optional)
+        <input id="entryNote" placeholder="z. B. große Portion, mit Olivenöl gebraten">
+      </label>
+      <button type="button" id="analyzeBtn" class="btn primary">🔍 Werte schätzen</button>
+      <div id="analyzeStatus" class="muted small"></div>
+
+      <div id="itemsBox" hidden>
+        <p id="entryDesc" class="small"></p>
+        <table class="items">
+          <thead><tr><th>Lebensmittel</th><th>kcal</th><th>E</th><th>F</th><th>KH</th><th></th></tr></thead>
+          <tbody id="itemsBody"></tbody>
+          <tfoot><tr id="itemsTotal"></tr></tfoot>
+        </table>
+        <button type="button" id="addItemBtn" class="btn small">+ Zeile</button>
+        <div class="portion">
+          Portion anpassen:
+          <button type="button" class="btn small" data-factor="0.75">−25 %</button>
+          <button type="button" class="btn small" data-factor="1.25">+25 %</button>
+        </div>
+        <p class="muted small">E = Eiweiß, F = Fett, KH = Kohlenhydrate, jeweils in Gramm. Alle Werte sind Schätzungen.</p>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" id="deleteBtn" class="btn danger" hidden>Löschen</button>
+        <button value="cancel" class="btn">Abbrechen</button>
+        <button type="button" id="saveEntryBtn" class="btn primary" disabled>Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
